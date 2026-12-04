@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>EFS Foyer – Projekt-Dashboard</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#1e1b4b,#3730a3);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,sans-serif}
+form{background:#fff;border-radius:16px;padding:28px 26px;width:min(320px,90vw);box-shadow:0 10px 40px rgba(0,0,0,.25)}
+h1{margin:0 0 4px;font-size:19px}p{margin:0 0 16px;color:#71717a;font-size:14px}
+input[type=password]{width:100%;box-sizing:border-box;font-size:18px;text-align:center;padding:10px;border:1px solid #d4d4d8;border-radius:10px}
+label{display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;color:#52525b}
+button{margin-top:12px;width:100%;padding:11px;font-size:15px;font-weight:600;color:#fff;background:#4338ca;border:0;border-radius:10px;cursor:pointer}
+button:disabled{opacity:.6}.err{color:#b91c1c;font-size:13px;margin-top:10px;min-height:1em}
+</style></head><body>
+<form id="f" hidden><h1>Umbau Foyer EFS</h1><p>Projekt-Dashboard – bitte Passwort eingeben</p>
+<input id="pw" type="password" autocomplete="current-password" autofocus required>
+<label><input id="merk" type="checkbox" checked> Auf diesem Gerät 30 Tage merken</label>
+<button id="b" type="submit">Öffnen</button><div class="err" id="e"></div></form>
+<script>
+(()=>{
+  // Alles ist mit AES-256-GCM verschlüsselt; Schlüssel = PBKDF2(Passwort). Ohne Passwort ist nichts lesbar.
+  const SALT="8a56555a2548ff994543c377c7f5b931", ITER=600000, LS="efs_key_"+SALT;
+  const hex=h=>new Uint8Array(h.match(/../g).map(x=>parseInt(x,16)));
+  const b64=a=>btoa(String.fromCharCode(...new Uint8Array(a))), unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+  let KEY, MAN; const cache={};
+  async function ent(id){
+    const r=await fetch(id,{cache:"no-cache"}); if(!r.ok)throw new Error("Datei fehlt: "+id);
+    const d=new Uint8Array(await r.arrayBuffer());
+    return crypto.subtle.decrypt({name:"AES-GCM",iv:d.subarray(0,12)},KEY,d.subarray(12));
+  }
+  function eintrag(p){const e=MAN.dateien[p];if(!e)throw new Error("Nicht im Dashboard: "+p);return e}
+  window.EFS={
+    text:async p=>new TextDecoder().decode(await ent(eintrag(p).id)),
+    url:p=>cache[p]||(cache[p]=(async()=>{const e=eintrag(p);return URL.createObjectURL(new Blob([await ent(e.id)],{type:e.mime}))})()),
+    abmelden:()=>{localStorage.removeItem(LS);location.reload()}
+  };
+  async function oeffnen(){
+    MAN=JSON.parse(new TextDecoder().decode(await ent("m.bin")));   // schlägt bei falschem Passwort fehl
+    const html=await EFS.text("index.html");
+    document.open();document.write(html);document.close();
+  }
+  async function mitGespeichertem(){
+    const s=JSON.parse(localStorage.getItem(LS)||"null");
+    if(!s||s.bis<Date.now())return false;
+    KEY=await crypto.subtle.importKey("raw",unb64(s.k),"AES-GCM",false,["decrypt"]);
+    try{await oeffnen();return true}catch{localStorage.removeItem(LS);return false}
+  }
+  const f=document.getElementById("f");
+  f.onsubmit=async ev=>{
+    ev.preventDefault(); const b=document.getElementById("b"), e=document.getElementById("e");
+    b.disabled=true; e.textContent="Entschlüssele…";
+    try{
+      const basis=await crypto.subtle.importKey("raw",new TextEncoder().encode(document.getElementById("pw").value),"PBKDF2",false,["deriveBits"]);
+      const roh=await crypto.subtle.deriveBits({name:"PBKDF2",salt:hex(SALT),iterations:ITER,hash:"SHA-256"},basis,256);
+      KEY=await crypto.subtle.importKey("raw",roh,"AES-GCM",false,["decrypt"]);
+      try{MAN=JSON.parse(new TextDecoder().decode(await ent("m.bin")))}catch{throw new Error("Passwort falsch.")}
+      if(document.getElementById("merk").checked)localStorage.setItem(LS,JSON.stringify({k:b64(roh),bis:Date.now()+30*864e5}));
+      await oeffnen();
+    }catch(x){e.textContent=x.message;b.disabled=false}
+  };
+  mitGespeichertem().then(ok=>{if(!ok)f.hidden=false}).catch(()=>{f.hidden=false});
+})();
+</script>
+</body></html>
